@@ -1,0 +1,44 @@
+name: Build
+
+# Builds every product on each pull request and push to main, for amd64 and arm64, and runs its checks. Nothing is
+# pushed to a registry: clusters build the products themselves.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  caddy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build for arm64
+        uses: docker/build-push-action@v6
+        with:
+          context: caddy
+          platforms: linux/arm64
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Build for amd64, with every DNS provider
+        uses: docker/build-push-action@v6
+        with:
+          context: caddy
+          platforms: linux/amd64
+          load: true
+          tags: caddy-unpack:all
+          cache-from: type=gha
+      - name: Check it
+        run: caddy/test.sh caddy-unpack:all cloudflare route53 digitalocean hetzner rfc2136
+      - name: Build and check one with a single provider
+        run: |
+          docker build --build-arg DNS_PROVIDERS=rfc2136 -t caddy-unpack:rfc2136 caddy
+          caddy/test.sh caddy-unpack:rfc2136 rfc2136
+          ! docker run --rm caddy-unpack:rfc2136 caddy list-modules | grep -q dns.providers.cloudflare
+      - name: An unknown provider fails the build
+        run: "! docker build --build-arg DNS_PROVIDERS=nope caddy"
